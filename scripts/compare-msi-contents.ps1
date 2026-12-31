@@ -114,8 +114,9 @@ function Get-ExtractedInventory {
     $files = Get-ChildItem -Path $RootDir -File -Recurse | Sort-Object FullName
     foreach ($f in $files) {
         $rel = $f.FullName.Substring($RootDir.Length).TrimStart('\', '/').Replace('\', '/')
-        # msiexec /a copies the source .msi into the root of TARGETDIR; exclude it from payload comparison
-        if ($rel -match '^[^/]+\.msi$') {
+        # msiexec /a copies the source .msi into some directory under TARGETDIR;
+        # exclude any .msi container from the payload comparison.
+        if ($rel -match '\.msi$') {
             continue
         }
         $map[$rel] = [ordered]@{
@@ -317,6 +318,21 @@ try {
                 path            = $rel
                 classification  = "signed_binary"
                 reason          = "Expected Authenticode signature diff on bin/freefall-windows.exe."
+                upstream_sha256 = $upInfo.sha256
+                signed_sha256   = $sigInfo.sha256
+            }
+            continue
+        }
+
+        if ($rel -match '(^|/)[^/]+\.dist-info/RECORD$') {
+            # pip --target writes RECORD entries for console scripts relative to
+            # the staging tree (../../bin/<script>.exe), so RECORD differs
+            # between build hosts even for the same pinned wheels. Every file
+            # RECORD describes is itself compared byte-for-byte above.
+            $allowedDiffs += [ordered]@{
+                path            = $rel
+                classification  = "pip_record_metadata"
+                reason          = "pip --target RECORD metadata: same pinned wheel contents, build-host-relative script paths differ."
                 upstream_sha256 = $upInfo.sha256
                 signed_sha256   = $sigInfo.sha256
             }
