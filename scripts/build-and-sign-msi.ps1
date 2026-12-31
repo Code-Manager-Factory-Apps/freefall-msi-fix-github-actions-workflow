@@ -131,6 +131,7 @@ if (-not (Test-Path -LiteralPath $OutDir)) {
     New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 }
 $OutDirResolved = (Resolve-Path -LiteralPath $OutDir).Path
+Write-Host "build-and-sign-msi: UpstreamDir=$UpstreamDirResolved OutDir=$OutDirResolved Version=$Version"
 
 # Locate upstream build-msi.ps1 without modifying it
 $buildMsiCandidates = @(
@@ -154,13 +155,13 @@ Push-Location $UpstreamDirResolved
 try {
     $cmdInfo = Get-Command $buildMsiPath
     $global:LASTEXITCODE = 0
-    $buildArgs = @()
-    if ($cmdInfo.Parameters.ContainsKey("Version")) {
-        $buildArgs = @("-Version", $Version)
-    }
     # Capture the upstream log; CI log tails are truncated, so on failure the
     # last lines (the real WiX/sign error) are re-printed here.
-    & $buildMsiPath @buildArgs *>&1 | Tee-Object -FilePath $upstreamLogPath | Out-Host
+    if ($cmdInfo.Parameters.ContainsKey("Version")) {
+        & $buildMsiPath -Version $Version *>&1 | Tee-Object -FilePath $upstreamLogPath | Out-Host
+    } else {
+        & $buildMsiPath *>&1 | Tee-Object -FilePath $upstreamLogPath | Out-Host
+    }
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
         throw "Upstream build-msi.ps1 exited with code $LASTEXITCODE."
     }
