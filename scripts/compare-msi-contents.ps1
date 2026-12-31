@@ -385,6 +385,17 @@ try {
         foreach ($ud in $unexpectedDiffs) {
             Write-Host "  Unexpected diff [$($ud.path)]: $($ud.reason)"
         }
+        # GitHub annotations are readable without repo admin (CI log tails are
+        # truncated), so surface the full summary there.
+        $annBits = @()
+        if ($addedFiles.Count -gt 0) { $annBits += "added=$($addedFiles -join ',')" }
+        if ($removedFiles.Count -gt 0) { $annBits += "removed=$($removedFiles -join ',')" }
+        if ($unexpectedDiffs.Count -gt 0) {
+            $annBits += "unexpected=$($unexpectedDiffs.Count): " + (($unexpectedDiffs | Select-Object -First 25 | ForEach-Object { $_.path }) -join ', ')
+            if ($unexpectedDiffs.Count -gt 25) { $annBits += " (+$($unexpectedDiffs.Count - 25) more)" }
+        }
+        $annText = ($annBits -join ' | ') -replace "`r?`n", ' '
+        Write-Host "::error title=MSI content diff::$(if ($annText.Length -gt 3000) { $annText.Substring(0, 3000) } else { $annText })"
         exit 1
     }
 
