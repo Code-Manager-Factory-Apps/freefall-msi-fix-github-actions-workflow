@@ -95,7 +95,16 @@ def main():
             clean = state in ("clean", "pass", "passed", "no_threats_found", "no threats found")
             add(results, "scan:" + label.lower().replace(" ", ""), clean, state or "missing")
         review_data = read_json(root / "data/reviews.json")
-        review_data = review_data.get("reviews", review_data) if isinstance(review_data, dict) else {}
+        review_data = review_data.get("reviews", review_data) if isinstance(review_data, dict) else review_data
+        if isinstance(review_data, list):
+            # data/reviews.json stores reviews as a list of objects keyed by id/name.
+            review_data = {
+                str(item.get("id") or item.get("name", "")): item
+                for item in review_data
+                if isinstance(item, dict)
+            }
+        elif not isinstance(review_data, dict):
+            review_data = {}
         for name in REVIEW_NAMES:
             review = review_data.get(name, {}) if isinstance(review_data, dict) else {}
             verdict = review.get("verdict", "") if isinstance(review, dict) else ""

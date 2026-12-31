@@ -80,8 +80,15 @@ def main():
             else:
                 evidence.setdefault(key, value)
 
+    # Authenticode results for the signed MSI and client exe live in
+    # windows-verify.json; carry them into the evidence so the strict gate can
+    # check them (it reads evidence["signatures"][msi|client_exe]).
+    windows_verify = load(args.windows_verify, {})
+    if isinstance(windows_verify, dict) and isinstance(windows_verify.get("signatures"), dict):
+        evidence["signatures"] = windows_verify["signatures"]
+
     scans = []
-    inputs = (("defender", load(args.windows_verify, {})), ("clamav", load(args.clamav, {})), ("virustotal", load(args.vt, {})))
+    inputs = (("defender", windows_verify), ("clamav", load(args.clamav, {})), ("virustotal", load(args.vt, {})))
     for key, source in inputs:
         item = scan_entry(source, SCAN_NAMES[key], key)
         if item and item not in scans:

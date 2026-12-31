@@ -240,8 +240,32 @@ try {
         -TargetPath $clientExePath `
         -Description "Freefall v$Version"
 
-    # Repack MSI with WiX 5.0.2
+    # Repack MSI with WiX 5.0.2 exactly as upstream build-msi.ps1 does.
+    # Upstream Freefall.wxs line 69 binds <WixVariable Id="WixUILicenseRtf"
+    # Value="$(var.LicenseRtf)" />, so the license RTF must be passed as a
+    # define. The UI extension is pinned to the WiX version and added from
+    # the packaging out/ folder (WiX reads .wix\extensions from the current
+    # folder), matching upstream's own invocation.
+    $wixVersionPin = "5.0.2"
     $wxsDir = Split-Path -Parent $buildMsiPath
+    $upstreamOutDir = Join-Path $wxsDir "out"
+    if (-not (Test-Path -LiteralPath $upstreamOutDir)) {
+        New-Item -ItemType Directory -Force -Path $upstreamOutDir | Out-Null
+    }
+    $upstreamOutResolved = (Resolve-Path -LiteralPath $upstreamOutDir).Path
+
+    $licenseRtf = Join-Path $upstreamOutResolved "license.rtf"
+    if (-not (Test-Path -LiteralPath $licenseRtf)) {
+        $licenseSource = Join-Path $UpstreamDirResolved "LICENSE"
+        if (-not (Test-Path -LiteralPath $licenseSource)) {
+            throw "Neither '$licenseRtf' nor '$licenseSource' exists; cannot supply -d LicenseRtf."
+        }
+        $licenseText = [System.IO.File]::ReadAllText($licenseSource)
+        $licenseBody = $licenseText.Replace('\', '\\').Replace('{', '\{').Replace('}', '\}') -replace "`r?`n", "\par`r`n"
+        [System.IO.File]::WriteAllText($licenseRtf, "{\rtf1\ansi\deff0{\fonttbl{\f0 Tahoma;}}\f0\fs16 " + $licenseBody + "}", [System.Text.Encoding]::ASCII)
+        Write-Host "Generated license.rtf from upstream LICENSE -> $licenseRtf"
+    }
+
     $wxsFiles = @(Get-ChildItem -Path $wxsDir -Filter "*.wxs" -File)
     if ($wxsFiles.Count -eq 0) {
         $wxsFiles = @(Get-ChildItem -Path $UpstreamDirResolved -Filter "*.wxs" -File -Recurse)
@@ -250,28 +274,54 @@ try {
         throw "No .wxs source files found under '$UpstreamDirResolved' to repack MSI."
     }
 
-    $wixArgs = @("build")
+    # Prefer the WiX executable upstream pinned under out\tools\wix-<ver>, so
+    # the repack uses the same tool build-msi.ps1 used.
+    $repackWix = $wixExe
+    $upstreamWix = Join-Path $upstreamOutResolved ("tools\wix-" + [Uri]::EscapeDataString($wixVersionPin) + "\wix.exe")
+    if (Test-Path -LiteralPath $upstreamWix) {
+        $repackWix = $upstreamWix
+    }
+
     $combinedWxsText = ($wxsFiles | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n"
-    if ($combinedWxsText -match "WixUI|WixToolset\.UI") {
-        $wixArgs += @("-ext", "WixToolset.UI.wixext")
+    $extensions = @()
+    if ($combinedWxsText -match "WixUI|WixToolset\.UI|ui:") {
+        $extensions += "WixToolset.UI.wixext/$wixVersionPin"
     }
     if ($combinedWxsText -match "util:|WixToolset\.Util") {
-        $wixArgs += @("-ext", "WixToolset.Util.wixext")
+        $extensions += "WixToolset.Util.wixext/$wixVersionPin"
+    }
+
+    $wixArgs = @("build")
+    foreach ($ext in $extensions) {
+        $wixArgs += @("-ext", $ext)
     }
     $wixArgs += @(
         "-arch", "x64",
         "-d", "Version=$Version",
         "-d", "StageDir=$stageDir",
+        "-d", "LicenseRtf=$licenseRtf",
         "-o", $outMsiPath
     )
     foreach ($wxs in $wxsFiles) {
         $wixArgs += $wxs.FullName
     }
 
-    Write-Host "Repacking MSI with WiX 5.0.2 -> $outMsiPath"
-    & $wixExe @wixArgs 2>&1 | Out-Host
-    if ($LASTEXITCODE -ne 0) {
-        throw "WiX build failed with exit code $LASTEXITCODE."
+    Push-Location -LiteralPath $upstreamOutResolved
+    try {
+        foreach ($ext in $extensions) {
+            Write-Host "Adding WiX extension $ext in $upstreamOutResolved"
+            & $repackWix extension add $ext 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+                throw "WiX extension add failed for '$ext' with exit code $LASTEXITCODE."
+            }
+        }
+        Write-Host "Repacking MSI with WiX $wixVersionPin -> $outMsiPath"
+        & $repackWix @wixArgs 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            throw "WiX build failed with exit code $LASTEXITCODE."
+        }
+    } finally {
+        Pop-Location
     }
     if (-not (Test-Path -LiteralPath $outMsiPath)) {
         throw "WiX build completed but '$outMsiPath' was not created."
@@ -284,33 +334,19 @@ try {
         -TargetPath $outMsiPath `
         -Description "Freefall v$Version Installer"
 
-    # Run upstream check_msi.py and check-msi.ps1 if present
+    # Run upstream check_msi.py `tables` on the repacked MSI (its CLI takes a
+    # subcommand: tables|imports|launchers). check-msi.ps1 is NOT run here: it
+    # installs the MSI system-wide on a clean machine and is the upstream CI's
+    # throwaway-VM install test, not a step of signing.
     $checkMsiPy = Get-ChildItem -Path $UpstreamDirResolved -Filter "check_msi.py" -File -Recurse | Select-Object -First 1
     if ($checkMsiPy) {
-        Write-Host "Running upstream check_msi.py: $($checkMsiPy.FullName)"
-        & python $checkMsiPy.FullName $outMsiPath 2>&1 | Out-Host
+        Write-Host "Running upstream check_msi.py tables: $($checkMsiPy.FullName)"
+        & python $checkMsiPy.FullName tables $outMsiPath 2>&1 | Out-Host
         if ($LASTEXITCODE -ne 0) {
-            throw "Upstream check_msi.py failed with exit code $LASTEXITCODE."
+            throw "Upstream check_msi.py tables failed with exit code $LASTEXITCODE."
         }
     } else {
         Write-Warning "Upstream check_msi.py not found under '$UpstreamDirResolved'."
-    }
-
-    $checkMsiPs1 = Get-ChildItem -Path $UpstreamDirResolved -Filter "check-msi.ps1" -File -Recurse | Select-Object -First 1
-    if ($checkMsiPs1) {
-        Write-Host "Running upstream check-msi.ps1: $($checkMsiPs1.FullName)"
-        $checkParams = (Get-Command $checkMsiPs1.FullName).Parameters
-        $global:LASTEXITCODE = 0
-        if ($checkParams.ContainsKey("MsiPath")) {
-            & $checkMsiPs1.FullName -MsiPath $outMsiPath
-        } else {
-            & $checkMsiPs1.FullName $outMsiPath
-        }
-        if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
-            throw "Upstream check-msi.ps1 failed with exit code $LASTEXITCODE."
-        }
-    } else {
-        Write-Warning "Upstream check-msi.ps1 not found under '$UpstreamDirResolved'."
     }
 
     $meta = [ordered]@{
