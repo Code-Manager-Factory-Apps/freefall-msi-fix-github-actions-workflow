@@ -39,13 +39,24 @@ def scan_entry(source, name, key):
 
 
 def review_verdicts(raw):
-    if isinstance(raw, dict):
-        data = raw.get("reviews", raw)
-    else:
-        data = {}
+    data = raw.get("reviews", raw) if isinstance(raw, dict) else raw
+    entries = {}
+    if isinstance(data, dict):
+        entries = {str(k).strip().lower(): v for k, v in data.items()}
+    elif isinstance(data, list):
+        # data/reviews.json stores the reviews as a list of objects keyed by
+        # id (or name); index them so each expected reviewer is found.
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            for key in (item.get("id"), item.get("name")):
+                if isinstance(key, str) and key.strip():
+                    entries.setdefault(key.strip().lower(), item)
     result = {}
     for name in REVIEW_NAMES:
-        value = data.get(name)
+        value = entries.get(name)
+        if value is None:
+            value = entries.get(name.replace("-", " "))
         if isinstance(value, dict):
             result[name] = value.get("verdict", value.get("status", "unknown"))
         elif isinstance(value, str):
