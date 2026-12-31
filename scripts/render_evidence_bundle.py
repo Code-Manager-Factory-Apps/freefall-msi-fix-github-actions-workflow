@@ -43,6 +43,15 @@ def review_verdicts(raw):
         data = raw.get("reviews", raw)
     else:
         data = {}
+    if isinstance(data, list):
+        # data/reviews.json stores reviews as a list of objects keyed by id.
+        data = {
+            str(item.get("id") or item.get("name", "")): item
+            for item in data
+            if isinstance(item, dict)
+        }
+    elif not isinstance(data, dict):
+        data = {}
     result = {}
     for name in REVIEW_NAMES:
         value = data.get(name)
