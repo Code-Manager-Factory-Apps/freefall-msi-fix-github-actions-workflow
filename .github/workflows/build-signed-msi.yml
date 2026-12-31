@@ -89,8 +89,10 @@ jobs:
         run: |
           # The workspace path repeats the long repo name twice; WiX 5's
           # $(var.StageDir)\** file harvesting fails on paths past MAX_PATH
-          # once the staged brain (site-packages) is under it. Build from C:\u.
-          $short = "C:\u"
+          # once the staged brain (site-packages) is under it. Build from C:\ffb
+          # (not C:\u: upstream's build-machine-path scan is a substring
+          # match on its root, and C:\u matches C:\Users).
+          $short = "C:\ffb"
           if (Test-Path -LiteralPath $short) { Remove-Item -LiteralPath $short -Recurse -Force }
           Copy-Item -LiteralPath "upstream-freefall" -Destination $short -Recurse -Force
           if (-not (Test-Path -LiteralPath (Join-Path $short "clients\windows\packaging\build-msi.ps1"))) {
@@ -109,7 +111,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path out | Out-Null
-          & ./scripts/build-and-sign-msi.ps1 -UpstreamDir C:\u -OutDir out -Version 0.6.0
+          & ./scripts/build-and-sign-msi.ps1 -UpstreamDir C:\ffb -OutDir out -Version 0.6.0
 
       - name: Verify Authenticode signature and run Defender scan
         if: steps.precheck.outputs.should_run == 'true'
@@ -118,7 +120,7 @@ jobs:
           & ./scripts/verify-and-scan-msi.ps1 `
             -MsiPath out/Freefall-windows-x64.msi `
             -CertPath out/Freefall-v0.6.0-SelfSigned.cer `
-            -ClientExePath C:/u/clients/windows/packaging/out/stage/bin/freefall-windows.exe `
+            -ClientExePath C:/ffb/clients/windows/packaging/out/stage/bin/freefall-windows.exe `
             -OutJson out/windows-verify.json
 
       - name: Compare signed MSI contents against upstream v0.6.0

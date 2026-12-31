@@ -168,8 +168,8 @@ try {
 } catch {
     Write-Host "Upstream build-msi.ps1 failed: $($_.Exception.Message)"
     if (Test-Path -LiteralPath $upstreamLogPath) {
-        Write-Host "--- last 60 lines of upstream build log ---"
-        foreach ($line in @(Get-Content -LiteralPath $upstreamLogPath | Select-Object -Last 60)) {
+        Write-Host "--- last 12 lines of upstream build log ---"
+        foreach ($line in @(Get-Content -LiteralPath $upstreamLogPath | Select-Object -Last 12)) {
             Write-Host $line
         }
         Write-Host "--- end upstream build log ---"
